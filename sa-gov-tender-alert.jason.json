@@ -1,0 +1,345 @@
+{
+  "name": "SA Gov Tenders - Daily 08:00 Alert (GP / EC / WC / NW)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## SA GOV TENDERS - DAILY ALERT\n\n**Setup (2 minutes)**\n1. Open 'Workflow Configuration' and set emailTo and telegramChatId.\n2. Attach a Gmail OAuth2 credential to 'Send Email Alert (Gmail)'. For Telegram, attach a bot credential and enable the disabled Telegram node.\n3. Click 'Manual Test Trigger', then check the output of 'Fetch eTenders OCDS Releases' and 'Filter Tenders'.\n4. Activate the workflow. Timezone is Africa/Johannesburg (workflow settings).\n\n**Confidence notes**\n- [Likely] The endpoint https://ocds-api.etenders.gov.za/api/OCDSReleases with PageNumber, PageSize, dateFrom and dateTo is the public OCDS feed. I could not call it from here, so confirm it returns data.\n- [Guessing] The province field. The feed may not carry a clean province value, so the code checks explicit address fields first, then buyer address and name, then municipality and city names in the title. Tenders where no target province can be identified are DROPPED (strict mode). Check stats.outsideProvinces in the Filter output. If it is very high, widen the keyword lists in the Filter code.\n- [Certain] Category and exclusion logic is keyword-based. Edit EXCLUDE_STEMS, EXCLUDE_WORDS and SUPPLY_STEMS in the Filter code to tune it. Expect some false positives and misses.\n- The window is tenders PUBLISHED in the last lookbackDays days (default 1) and not yet closed. It is not every open tender.",
+        "height": 480,
+        "width": 560,
+        "color": 4
+      },
+      "id": "ae1dfbbe-bc6a-4c6c-93e0-045f216347b8",
+      "name": "README - Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "0872b85a-793c-4160-99ad-de49e7fca1a8",
+      "name": "Every Morning 08:00 (Johannesburg)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        64,
+        -32
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "d2505a4f-5f08-41e8-a2c8-6e741c974959",
+      "name": "Manual Test Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        64,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "apiUrl",
+              "value": "https://ocds-api.etenders.gov.za/api/OCDSReleases",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "pageSize",
+              "value": 100,
+              "type": "number"
+            },
+            {
+              "id": "a3",
+              "name": "lookbackDays",
+              "value": 1,
+              "type": "number"
+            },
+            {
+              "id": "a4",
+              "name": "emailTo",
+              "value": "you@example.com",
+              "type": "string"
+            },
+            {
+              "id": "a5",
+              "name": "telegramChatId",
+              "value": "123456789",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9c7eb43e-9e01-4e01-850b-c6158e9c51df",
+      "name": "Workflow Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        320,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.apiUrl }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "PageNumber",
+              "value": "1"
+            },
+            {
+              "name": "PageSize",
+              "value": "={{ $json.pageSize }}"
+            },
+            {
+              "name": "dateFrom",
+              "value": "={{ $now.minus({ days: Number($json.lookbackDays) }).toFormat('yyyy-MM-dd') }}"
+            },
+            {
+              "name": "dateTo",
+              "value": "={{ $now.toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "parameters": {
+                "parameters": [
+                  {
+                    "name": "PageNumber",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body || !$response.body.releases || $response.body.releases.length === 0 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 10
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "1d0f9c5f-2987-40fa-9101-bb43811aab14",
+      "name": "Fetch eTenders OCDS Releases",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        592,
+        48
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst now = new Date();\n\nconst TARGETS = [\n  { name: 'Gauteng', keys: ['gauteng','johannesburg','tshwane','pretoria','ekurhuleni','sedibeng','emfuleni','midvaal','lesedi','mogale city','rand west','merafong'] },\n  { name: 'Eastern Cape', keys: ['eastern cape','buffalo city','nelson mandela bay','east london','gqeberha','port elizabeth','mthatha','amathole','chris hani','joe gqabi','alfred nzo','or tambo district','sarah baartman','makhanda','komani'] },\n  { name: 'Western Cape', keys: ['western cape','cape town','stellenbosch','cape winelands','overberg','garden route','drakenstein','saldanha','knysna','mossel bay','breede valley','swartland','oudtshoorn','west coast district'] },\n  { name: 'North West', keys: ['north west','mahikeng','mafikeng','rustenburg','potchefstroom','klerksdorp','madibeng','bojanala','ngaka modiri molema','kenneth kaunda','ruth segomotsi mompati','matlosana','moses kotane','vryburg','lichtenburg','brits'] }\n];\nconst OTHER = ['kwazulu natal','free state','limpopo','mpumalanga','northern cape','durban','ethekwini','bloemfontein','polokwane','mbombela','nelspruit','kimberley'];\nconst EXCLUDE_STEMS = ['engineer','construction','civil','refurbish','mechanical','electrical','structural','geotechnical','architect','consultan','medical','surgical','pharmaceutic','hospital','clinical','diagnostic','dental','software','information technology','telecommunication','cyber','data cent','cloud'];\nconst EXCLUDE_WORDS = ['ict','erp','sap','server','servers','network','networking','licence','licences','license','licenses'];\nconst SUPPLY_STEMS = ['suppl','deliver','procurement of','purchase of','goods'];\n\nconst norm = s => ' ' + String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ';\nconst has = (text, k) => text.includes(' ' + k + ' ');\nconst str = v => (v && typeof v === 'object') ? Object.values(v).filter(x => typeof x === 'string').join(' ') : (v || '');\nconst addr = a => a ? [a.region, a.locality, a.streetAddress].filter(Boolean).join(' ') : '';\nconst find = text => { for (const p of TARGETS) { if (p.keys.some(k => has(text, k))) return p.name; } return null; };\n\nconst seen = new Set();\nconst releases = [];\nfor (const it of items) {\n  const b = it.json || {};\n  const list = b.releases || b.data || [];\n  for (const r of list) {\n    const id = r.ocid || (r.tender && r.tender.id) || JSON.stringify(r).slice(0, 80);\n    if (seen.has(id)) continue;\n    seen.add(id);\n    releases.push(r);\n  }\n}\n\nconst stats = { scanned: releases.length, wrongCategory: 0, excludedSpecialised: 0, outsideProvinces: 0, alreadyClosed: 0, matched: 0 };\nconst out = [];\n\nfor (const r of releases) {\n  const t = r.tender || {};\n  const cat = String(t.mainProcurementCategory || '').toLowerCase();\n  const text = norm((t.title || '') + ' ' + (t.description || ''));\n\n  const isSupply = cat === 'goods' || SUPPLY_STEMS.some(s => text.includes(s));\n  if (cat === 'works' || !isSupply) { stats.wrongCategory++; continue; }\n\n  if (EXCLUDE_STEMS.some(s => text.includes(s)) || EXCLUDE_WORDS.some(w => has(text, w))) { stats.excludedSpecialised++; continue; }\n\n  const buyerName = (r.buyer && r.buyer.name) || (t.procuringEntity && t.procuringEntity.name) || '';\n  const explicit = norm([t.province, t.region, str(t.deliveryLocation), addr(t.deliveryAddress)].concat((t.items || []).map(i => addr(i.deliveryAddress) + ' ' + str(i.deliveryLocation))).join(' '));\n  const buyerLoc = norm([buyerName, addr(r.buyer && r.buyer.address), addr(t.procuringEntity && t.procuringEntity.address)].concat((r.parties || []).filter(p => (p.roles || []).includes('buyer')).map(p => addr(p.address))).join(' '));\n\n  let province = find(explicit);\n  if (!province && !OTHER.some(k => has(explicit, k))) {\n    province = find(buyerLoc) || find(norm(t.title));\n  }\n  if (!province) { stats.outsideProvinces++; continue; }\n\n  const end = t.tenderPeriod && t.tenderPeriod.endDate;\n  if (end && new Date(end) < now) { stats.alreadyClosed++; continue; }\n\n  const scope = String(t.description || '').replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim();\n  out.push({\n    title: t.title || 'Untitled tender',\n    ref: t.id || r.ocid || '',\n    buyer: buyerName || 'Not stated',\n    province: province,\n    closingDate: end || null,\n    category: cat || 'n/a',\n    scope: scope === String(t.title || '').trim() ? '' : scope\n  });\n}\n\nout.sort((a, b) => {\n  if (!a.closingDate) return 1;\n  if (!b.closingDate) return -1;\n  return new Date(a.closingDate) - new Date(b.closingDate);\n});\nstats.matched = out.length;\n\nreturn [{ json: { tenders: out, stats } }];"
+      },
+      "id": "37a78bb4-05ed-4756-92af-9e848d7b50ed",
+      "name": "Filter Tenders (Supply/Goods/Delivery, 4 Provinces)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst tenders = d.tenders || [];\nconst s = d.stats || {};\n\nconst esc = x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst fmt = iso => {\n  if (!iso) return 'Not stated';\n  try {\n    return new Date(iso).toLocaleString('en-ZA', { timeZone: 'Africa/Johannesburg', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });\n  } catch (e) { return String(iso); }\n};\nconst today = new Date().toLocaleDateString('en-ZA', { timeZone: 'Africa/Johannesburg', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });\nconst scopeOf = t => t.scope ? (t.scope.length > 220 ? t.scope.slice(0, 220) + '...' : t.scope) : 'See tender documents';\nconst order = ['Gauteng', 'Eastern Cape', 'Western Cape', 'North West'];\n\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:700px\">';\nhtml += '<h2>SA Government Tenders: ' + esc(today) + '</h2>';\nhtml += '<p>' + tenders.length + ' matching supply / goods / delivery tender(s) in Gauteng, Eastern Cape, Western Cape and North West.</p>';\n\nconst header = '<b>Gov tenders: ' + esc(today) + '</b>\\n' + tenders.length + ' match(es) | GP, EC, WC, NW';\nconst tgBlocks = [];\n\nif (!tenders.length) {\n  html += '<p>No new matching tenders were published in the lookback window.</p>';\n}\n\nfor (const p of order) {\n  const group = tenders.filter(t => t.province === p);\n  if (!group.length) continue;\n  html += '<h3>' + p + ' (' + group.length + ')</h3>';\n  for (const t of group) {\n    html += '<p><b>' + esc(t.title) + '</b>' + (t.ref ? ' (' + esc(t.ref) + ')' : '') + '<br>Buyer: ' + esc(t.buyer) + '<br>Closes: ' + esc(fmt(t.closingDate)) + '<br>Province: ' + p + '<br>Scope: ' + esc(scopeOf(t)) + '</p>';\n    tgBlocks.push('<b>' + esc(t.title) + '</b>' + (t.ref ? ' (' + esc(t.ref) + ')' : '') + '\\nBuyer: ' + esc(t.buyer) + '\\nCloses: ' + esc(fmt(t.closingDate)) + '\\nProvince: ' + p + '\\nScope: ' + esc(scopeOf(t)));\n  }\n}\n\nhtml += '<hr><p style=\"color:#777;font-size:12px\">Scanned ' + (s.scanned || 0) + ' releases. Dropped: ' + (s.wrongCategory || 0) + ' not supply/goods, ' + (s.excludedSpecialised || 0) + ' specialised (engineering/medical/IT), ' + (s.outsideProvinces || 0) + ' outside target provinces or province unknown, ' + (s.alreadyClosed || 0) + ' already closed. Always confirm details on the eTenders portal.</p></div>';\n\nconst chunks = [];\nlet cur = header;\nfor (const b of tgBlocks) {\n  if ((cur + '\\n\\n' + b).length > 3800) { chunks.push(cur); cur = b; } else { cur += '\\n\\n' + b; }\n}\nchunks.push(cur);\n\nreturn [{ json: {\n  subject: 'Gov Tenders ' + today + ': ' + tenders.length + ' match(es)',\n  html: html,\n  telegramChunks: chunks,\n  count: tenders.length\n} }];"
+      },
+      "id": "bb3aebd3-c5e5-4066-b4f7-92fec2fde982",
+      "name": "Format Daily Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.first().json.telegramChunks.map(text => ({ json: { text } }));"
+      },
+      "id": "99b82c8a-c28d-4da7-abf5-20d1792e6483",
+      "name": "Split Into Telegram Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Workflow Configuration').first().json.telegramChatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "b49694d4-181c-4c25-a2e1-f5c03b936e2e",
+      "name": "Send Telegram Alert (Optional)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1648,
+        176
+      ],
+      "webhookId": "8694501e-2c74-4c4b-a43a-3f9f9bd9b9ca",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "mnyantsiv@gmail.com",
+        "toEmail": "mnyantsiv@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1328,
+        48
+      ],
+      "id": "b98f6c95-e847-43dd-a091-cec0796e1aa3",
+      "name": "Send an Email",
+      "webhookId": "63bbad4e-5128-4150-8c81-58e0adb48acd",
+      "credentials": {
+        "smtp": {
+          "id": "SaquLkU6w5V7l0vs",
+          "name": "SMTP account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every Morning 08:00 (Johannesburg)": {
+      "main": [
+        [
+          {
+            "node": "Workflow Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test Trigger": {
+      "main": [
+        [
+          {
+            "node": "Workflow Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow Configuration": {
+      "main": [
+        [
+          {
+            "node": "Fetch eTenders OCDS Releases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch eTenders OCDS Releases": {
+      "main": [
+        [
+          {
+            "node": "Filter Tenders (Supply/Goods/Delivery, 4 Provinces)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Tenders (Supply/Goods/Delivery, 4 Provinces)": {
+      "main": [
+        [
+          {
+            "node": "Format Daily Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Daily Summary": {
+      "main": [
+        [
+          {
+            "node": "Split Into Telegram Messages",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send an Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Into Telegram Messages": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Alert (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Africa/Johannesburg",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "7047d87c-8567-4bfc-bd76-3016913c6269",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1f8f91b95f9ade5b918e4e342c7c1a3e8f544c03d31e646395f5a7d7dc7672db"
+  },
+  "nodeGroups": [],
+  "id": "6EU1eu4lA3qgasS9",
+  "tags": []
+}
